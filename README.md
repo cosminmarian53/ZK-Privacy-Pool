@@ -77,3 +77,15 @@ This project was heavily inspired by the foundational concepts of privacy protoc
 
 4. **Dynamic Merkle Tree Rebuilding**:
    Instead of forcing the user to store their entire tree history locally, we built a robust indexing system. When a user imports a "Secret Note," the wallet queries the Solana RPC for all historical `Deposit` transactions, parsing the transaction logs to rebuild the exact Merkle Tree state in real-time within the browser. This allows the wallet to remain lightweight and non-custodial while still generating valid Zero-Knowledge proofs.
+
+5. **Security Hardening (Comparative Audit)**:
+   A comparative analysis was performed against the Solana Foundation's `05-private-transfers` reference implementation, using the **Solana Foundation Security Checklist** (16 vulnerability categories). This resulted in 7 concrete improvements:
+   - **Front-Running Prevention**: Added explicit recipient validation to prevent transaction interception attacks (the ZK proof itself binds the recipient, but an explicit pre-check was added as defense-in-depth).
+   - **Vault Solvency Check**: Added an on-chain balance verification before processing any withdrawal, preventing underflow scenarios.
+   - **Nullifier Capacity Guard**: Introduced `MAX_NULLIFIERS` constant to prevent unbounded account growth.
+   - **Structured Event Emission**: Replaced `msg!()` logging with Anchor `#[event]` types (`DepositEvent`, `WithdrawEvent`) for indexer support.
+   - **Checked Arithmetic**: Migrated all arithmetic to `checked_add`, `checked_sub`, `checked_pow` to prevent overflow.
+   - **Transaction Approval Modal**: Implemented the W009 safety guardrail from the Solana Dev Skill — users must explicitly review and approve transaction details (amount, cluster, recipient, fee payer) before any deposit or withdrawal is signed.
+
+   The full audit report is available in [`audit-report.md`](../audit-report.md).
+
