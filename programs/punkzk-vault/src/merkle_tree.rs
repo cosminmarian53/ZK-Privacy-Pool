@@ -21,7 +21,7 @@ pub fn hash_left_right(left: &[u8; 32], right: &[u8; 32]) -> Result<[u8; 32]> {
         Endianness::LittleEndian,
         &[left, right],
     )
-    .unwrap();
+    .map_err(|_| crate::error::TornadoError::ArithmeticOverflow)?;
 
     let mut result = [0u8; 32];
     let bytes = hash.to_bytes();
@@ -78,7 +78,8 @@ pub fn get_zero_value(level: usize) -> [u8; 32] {
 /// Insert a leaf into the Merkle tree
 pub fn insert_leaf(leaf: &[u8; 32], tree: &mut crate::state::MerkleTree) -> Result<u32> {
     // Check if the tree is full
-    if tree.next_index >= 2u32.pow(tree.height as u32) {
+    if tree.next_index >= 2u32.checked_pow(tree.height as u32)
+        .ok_or(crate::error::TornadoError::ArithmeticOverflow)? {
         return err!(TornadoError::MerkleTreeFull);
     }
 

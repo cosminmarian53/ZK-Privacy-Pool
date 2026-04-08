@@ -52,4 +52,16 @@ pub enum TornadoError {
 
     #[msg("Insufficient funds")]
     InsufficientFunds,
+
+    #[msg("Recipient account does not match proof public input")]
+    RecipientMismatch,
+
+    #[msg("Insufficient vault balance for withdrawal")]
+    InsufficientVaultBalance,
+
+    #[msg("Nullifier set is full — maximum capacity reached")]
+    NullifierSetFull,
+
+    #[msg("Arithmetic overflow")]
+    ArithmeticOverflow,
 }

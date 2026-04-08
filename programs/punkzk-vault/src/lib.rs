@@ -3,7 +3,7 @@ use anchor_lang::solana_program::{program::invoke, system_instruction, sysvar::r
 
 // Re-export these to be accessible from other modules
 pub use crate::error::TornadoError;
-pub use crate::state::{MerkleTree, TornadoInstance};
+pub use crate::state::{MerkleTree, TornadoInstance, MAX_NULLIFIERS};
 
 pub mod error;
 pub mod merkle_tree;
@@ -60,8 +60,16 @@ pub mod punkzk_vault {
         let inserted_index = merkle_tree::insert_leaf(&commitment, merkle_tree)?;
         merkle_tree.current_index = inserted_index;
 
-        merkle_tree.next_index += 1;
+        merkle_tree.next_index = merkle_tree.next_index
+            .checked_add(1)
+            .ok_or(TornadoError::ArithmeticOverflow)?;
         utils::add_commitment(&mut merkle_tree.commitments, &commitment)?;
+
+        emit!(DepositEvent {
+            commitment,
+            leaf_index: inserted_index,
+            timestamp: Clock::get()?.unix_timestamp,
+        });
 
         msg!("Deposit successful. Leaf index: {}", inserted_index);
         Ok(())
@@ -85,12 +93,25 @@ pub mod punkzk_vault {
             return err!(TornadoError::InvalidAmount);
         }
 
+        // ── SECURITY: Nullifier double-spend prevention ──
         if utils::nullifier_hash_exists(&merkle_tree.nullifier_hashes, &nullifier_hash) {
             return err!(TornadoError::NullifierAlreadySpent);
         }
 
+        // ── SECURITY: Nullifier capacity guard ──
+        if merkle_tree.nullifier_hashes.len() >= MAX_NULLIFIERS {
+            return err!(TornadoError::NullifierSetFull);
+        }
+
+        // ── SECURITY: Merkle root validity ──
         if !merkle_tree::is_known_root(&root, &merkle_tree.roots, merkle_tree.current_root_index) {
             return err!(TornadoError::InvalidMerkleRoot);
+        }
+
+        // ── SECURITY: Vault solvency check ──
+        let vault_balance = tornado_instance.to_account_info().lamports();
+        if vault_balance < tornado_instance.denomination {
+            return err!(TornadoError::InsufficientVaultBalance);
         }
 
         let mut public_inputs = [0u8; 192];
@@ -149,9 +170,25 @@ pub mod punkzk_vault {
             return err!(TornadoError::InvalidProof);
         }
 
+        // ── SECURITY: Recipient validation (front-running prevention) ──
+        // Verify the recipient account passed in the transaction matches
+        // the recipient used as a public input in the ZK proof.
+        // Without this check, an attacker could intercept the proof and
+        // substitute a different recipient account.
+        let recipient_biguint_check = BigUint::from_bytes_be(&ctx.accounts.recipient.key.to_bytes());
+        let recipient_fr_check = recipient_biguint_check % &fr_modulus;
+        let recipient_bytes_check = recipient_fr_check.to_bytes_be();
+        let mut padded_recipient_check = [0u8; 32];
+        padded_recipient_check[32 - recipient_bytes_check.len()..].copy_from_slice(&recipient_bytes_check);
+        if padded_recipient_check != padded_recipient {
+            return err!(TornadoError::RecipientMismatch);
+        }
+
         utils::add_nullifier_hash(&mut merkle_tree.nullifier_hashes, &nullifier_hash)?;
 
-        let amount_to_recipient = tornado_instance.denomination - fee;
+        let amount_to_recipient = tornado_instance.denomination
+            .checked_sub(fee)
+            .ok_or(TornadoError::ArithmeticOverflow)?;
 
         // =========================================================================
         // MANUAL LAMPORT TRANSFER
@@ -180,6 +217,12 @@ pub mod punkzk_vault {
                 .to_account_info()
                 .try_borrow_mut_lamports()? += fee;
         }
+
+        emit!(WithdrawEvent {
+            nullifier_hash,
+            recipient: ctx.accounts.recipient.key(),
+            timestamp: Clock::get()?.unix_timestamp,
+        });
 
         msg!("Withdrawal successful");
         Ok(())
@@ -254,4 +297,22 @@ pub struct Withdraw<'info> {
     pub relayer: AccountInfo<'info>,
 
     pub system_program: Program<'info, System>,
+}
+
+// ============================================================================
+// Events — structured event emission for indexers and frontends
+// ============================================================================
+
+#[event]
+pub struct DepositEvent {
+    pub commitment: [u8; 32],
+    pub leaf_index: u32,
+    pub timestamp: i64,
+}
+
+#[event]
+pub struct WithdrawEvent {
+    pub nullifier_hash: [u8; 32],
+    pub recipient: Pubkey,
+    pub timestamp: i64,
 }

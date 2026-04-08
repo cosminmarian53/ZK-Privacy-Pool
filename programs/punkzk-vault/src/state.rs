@@ -5,6 +5,9 @@ use anchor_lang::prelude::*;
 /// Maximum number of roots to store in history
 pub const ROOT_HISTORY_SIZE: usize = 30;
 
+/// Maximum number of nullifiers before the pool is considered full
+pub const MAX_NULLIFIERS: usize = 32; // 2^5 = tree height 5
+
 /// Tornado instance state
 #[account]
 pub struct TornadoInstance {
